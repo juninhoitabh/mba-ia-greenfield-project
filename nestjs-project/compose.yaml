@@ -17,6 +17,26 @@ services:
       redis:
         condition: service_healthy
 
+  # Consumes the video queues; start it after installing the dependencies and running the migrations
+  video-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    command: npm run start:worker
+    restart: unless-stopped
+    init: true
+    volumes:
+      - .:/home/node/app
+    cpus: 2
+    mem_limit: 2g
+    depends_on:
+      db:
+        condition: service_healthy
+      minio-setup:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
   db:
     image: postgres:17
     ports:
