@@ -40,10 +40,15 @@ export class VideosService {
 
   async createDraft(data: NewVideo): Promise<Video> {
     for (let attempt = 1; ; attempt++) {
-      const public_id = generatePublicId();
+      const video = this.videoRepository.create({
+        ...data,
+        public_id: generatePublicId(),
+      });
       try {
-        await this.videoRepository.insert({ ...data, public_id });
-        return await this.videoRepository.findOneByOrFail({ id: data.id });
+        // Fills the generated columns. Reading the row again could fail after
+        // the draft exists, and the caller would discard its upload.
+        await this.videoRepository.insert(video);
+        return video;
       } catch (err) {
         if (
           attempt === MAX_PUBLIC_ID_ATTEMPTS ||

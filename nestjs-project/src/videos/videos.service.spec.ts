@@ -12,13 +12,13 @@ function uniqueViolation(column: string): QueryFailedError {
 }
 
 describe('VideosService', () => {
-  const repository = { insert: jest.fn(), findOneByOrFail: jest.fn() };
+  const repository = { create: jest.fn(), insert: jest.fn() };
   const draft = { id: 'video-id' } as NewVideo;
   let service: VideosService;
 
   beforeEach(async () => {
     jest.resetAllMocks();
-    repository.findOneByOrFail.mockResolvedValue({ id: 'video-id' });
+    repository.create.mockImplementation((video: Video) => video);
     const module = await Test.createTestingModule({
       providers: [
         VideosService,
@@ -31,11 +31,12 @@ describe('VideosService', () => {
   it('should try another public ID when the first one is taken', async () => {
     repository.insert.mockRejectedValueOnce(uniqueViolation('public_id'));
 
-    await service.createDraft(draft);
+    const created = await service.createDraft(draft);
 
     const [[first], [second]] = repository.insert.mock.calls;
     expect(repository.insert).toHaveBeenCalledTimes(2);
     expect(second.public_id).not.toBe(first.public_id);
+    expect(created).toBe(second);
   });
 
   it('should give up after three collisions', async () => {
