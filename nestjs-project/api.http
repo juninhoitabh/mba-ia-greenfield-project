@@ -118,3 +118,59 @@ Content-Type: {{contentType}}
   "token": "{{resetToken}}",
   "new_password": "new-password123"
 }
+
+
+###
+# ─────────────────────────────────────────────
+# VÍDEOS
+# ─────────────────────────────────────────────
+
+### 10. Iniciar upload — cria o rascunho (requer login)
+# size_bytes é o tamanho exato do arquivo
+# @name createVideo
+POST {{baseUrl}}/videos
+Authorization: Bearer {{accessToken}}
+Content-Type: {{contentType}}
+
+{
+  "filename": "meu-video.mp4",
+  "content_type": "video/mp4",
+  "size_bytes": 1048576
+}
+
+
+### 11. Assinar as partes
+# Envie cada parte com PUT para a url recebida, por exemplo:
+# curl -T meu-video.mp4 "<url>"
+@publicId = {{createVideo.response.body.$.public_id}}
+
+POST {{baseUrl}}/videos/{{publicId}}/upload/part-urls
+Authorization: Bearer {{accessToken}}
+Content-Type: {{contentType}}
+
+{
+  "part_numbers": [1]
+}
+
+
+### 12. Concluir upload — inicia o processamento
+POST {{baseUrl}}/videos/{{publicId}}/upload/complete
+Authorization: Bearer {{accessToken}}
+
+
+### 13. Acompanhar upload e processamento
+GET {{baseUrl}}/videos/{{publicId}}/upload
+Authorization: Bearer {{accessToken}}
+
+
+### 14. Detalhes do vídeo pronto (público)
+GET {{baseUrl}}/videos/{{publicId}}
+
+
+### 15. Streaming (público) — redireciona para o storage
+GET {{baseUrl}}/videos/{{publicId}}/stream
+Range: bytes=0-1023
+
+
+### 16. Download (público) — redireciona para o storage
+GET {{baseUrl}}/videos/{{publicId}}/download

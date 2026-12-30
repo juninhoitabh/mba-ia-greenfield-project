@@ -269,7 +269,7 @@ Deliver the backend for uploading videos of up to 10GB straight to object storag
 **Technical actions:**
 
 1. Create `src/video-processing/media-tool.util.ts` — runs a binary with an argument array, time limit and output size limit, killing the process when either is exceeded (per `phase-03-videos/TD-06`)
-2. Create `src/video-processing/media-inspector.service.ts` — `ffprobe` with format and protocol allowlists, returning duration and metadata; invalid data, a container other than the declared one, no video stream or no duration become `UnsupportedMediaError`
+2. Create `src/video-processing/media-inspector.service.ts` — `ffprobe` with format and protocol allowlists, returning duration and metadata; invalid data, a container other than the declared one, no video stream or no duration become `UnsupportedMediaError`. WebM is a subset of Matroska, so it is recognized by the codecs it allows (VP8, VP9 or AV1; Vorbis, Opus or no audio), not by the document type
 3. Add the thumbnail: frame at 10% of the duration, at most 1280px wide, JPEG on stdout; an empty output is an error
 
 **Tests:**
@@ -463,7 +463,7 @@ Creates the draft and opens the upload (per `phase-03-videos/TD-02`).
 - Content-Type: application/json
 
 **Request body:**
-- filename: string, required — 1 to 255 characters
+- filename: string, required — 1 to 255 characters, without control characters
 - content_type: string, required — `video/mp4` or `video/webm`
 - size_bytes: integer, required — 1 to 10737418240 (10 GiB)
 
