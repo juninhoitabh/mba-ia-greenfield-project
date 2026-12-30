@@ -93,6 +93,17 @@ describe('MediaInspectorService (integration)', () => {
     expect(metadata).toMatchObject({ video_codec: 'vp8', audio_codec: null });
   });
 
+  it('should read a WebM with audio', async () => {
+    const source = await store(
+      await generateMedia(...videoInput(), ...audioInput(), ...WEBM_OUTPUT),
+      'video/webm',
+    );
+
+    const { metadata } = await inspector.inspect(source);
+
+    expect(metadata.audio_codec).toMatch(/^(opus|vorbis)$/);
+  });
+
   it('should reject a video without duration', async () => {
     const source = await store(
       await generateMedia(...videoInput(), ...WEBM_OUTPUT, '-live', '1'),
@@ -148,6 +159,28 @@ describe('MediaInspectorService (integration)', () => {
         UnsupportedMediaError,
       );
     }
+  });
+
+  it.each([
+    ['QuickTime', 'video/mp4', ['-c:v', 'libx264', '-f', 'mov']],
+    ['H.264 in Matroska', 'video/webm', ['-c:v', 'libx264', '-f', 'matroska']],
+    [
+      'a second AAC track in Matroska',
+      'video/webm',
+      [
+        ...['-map', '0:v', '-map', '1:a', '-map', '1:a', '-c:v', 'libvpx'],
+        ...['-c:a:0', 'libopus', '-c:a:1', 'aac', '-f', 'matroska'],
+      ],
+    ],
+  ])('should reject %s declared as %s', async (_name, contentType, output) => {
+    const source = await store(
+      await generateMedia(...videoInput(), ...audioInput(), ...output),
+      contentType,
+    );
+
+    await expect(inspector.inspect(source)).rejects.toThrow(
+      new UnsupportedMediaError('Container is not the declared one'),
+    );
   });
 
   it('should not follow the addresses of a disguised playlist', async () => {

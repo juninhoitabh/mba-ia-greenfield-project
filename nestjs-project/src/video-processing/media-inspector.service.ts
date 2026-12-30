@@ -9,12 +9,6 @@ const THUMBNAIL_LIMITS = { timeoutMs: 120_000, maxOutputBytes: 10 * 1024 ** 2 };
 const THUMBNAIL_POSITION = 0.1;
 const THUMBNAIL_MAX_WIDTH = 1280;
 
-/** FFmpeg formats accepted for each declared type. */
-const FORMATS: Record<string, string> = {
-  'video/mp4': 'mov',
-  'video/webm': 'matroska',
-};
-
 export interface MediaSource {
   url: string;
   contentType: string;
@@ -33,11 +27,41 @@ interface ProbeStream {
   disposition?: { attached_pic?: number };
 }
 
+interface ProbeFormat {
+  duration?: string;
+  bit_rate?: string;
+  tags?: { major_brand?: string };
+}
+
 interface ProbeOutput {
   error?: { code: number; string: string };
-  format?: { duration?: string; bit_rate?: string };
+  format?: ProbeFormat;
   streams?: ProbeStream[];
 }
+
+const WEBM_CODECS = ['vp8', 'vp9', 'av1', 'vorbis', 'opus'];
+
+interface AcceptedContainer {
+  /** FFmpeg reads the whole family of the container with one format. */
+  format: string;
+  /** Tells the declared container from the others of the same family. */
+  matches(format: ProbeFormat, tracks: ProbeStream[]): boolean;
+}
+
+const CONTAINERS: Record<string, AcceptedContainer> = {
+  // QuickTime files have the `qt` brand, or none.
+  'video/mp4': {
+    format: 'mov',
+    matches: ({ tags }) =>
+      !['qt', undefined].includes(tags?.major_brand?.trim()),
+  },
+  // WebM is Matroska restricted to some codecs.
+  'video/webm': {
+    format: 'matroska',
+    matches: (_, tracks) =>
+      tracks.every(({ codec_name }) => WEBM_CODECS.includes(codec_name!)),
+  },
+};
 
 /** The file itself is the problem, so trying again cannot help. */
 export class UnsupportedMediaError extends Error {}
@@ -56,7 +80,7 @@ export class MediaInspectorService {
     );
     const {
       error,
-      format,
+      format = {},
       streams = [],
     } = JSON.parse(stdout.toString()) as ProbeOutput;
 
@@ -67,17 +91,21 @@ export class MediaInspectorService {
       throw new Error(`ffprobe failed: ${error?.string ?? exitCode}`);
     }
 
-    const video = streams.find(
+    const tracks = streams.filter(
       ({ codec_type, disposition }) =>
-        codec_type === 'video' && !disposition?.attached_pic,
+        ['video', 'audio'].includes(codec_type!) && !disposition?.attached_pic,
     );
-    const duration = Number(format?.duration);
+    const video = tracks.find(({ codec_type }) => codec_type === 'video');
     if (!video?.codec_name || !video.width || !video.height) {
       throw new UnsupportedMediaError('No video stream');
     }
+    if (!CONTAINERS[source.contentType].matches(format, tracks)) {
+      throw new UnsupportedMediaError('Container is not the declared one');
+    }
+    const duration = Number(format.duration);
     if (!(duration > 0)) throw new UnsupportedMediaError('No duration');
 
-    const audio = streams.find(({ codec_type }) => codec_type === 'audio');
+    const audio = tracks.find(({ codec_type }) => codec_type === 'audio');
     return {
       duration_seconds: duration,
       metadata: {
@@ -85,7 +113,7 @@ export class MediaInspectorService {
         height: video.height,
         video_codec: video.codec_name,
         audio_codec: audio?.codec_name ?? null,
-        bit_rate: Number(format?.bit_rate) || null,
+        bit_rate: Number(format.bit_rate) || null,
       },
     };
   }
@@ -120,7 +148,7 @@ export class MediaInspectorService {
   private inputOf({ url, contentType }: MediaSource): string[] {
     return [
       ...['-protocol_whitelist', 'http,https,tcp,tls'],
-      ...['-format_whitelist', FORMATS[contentType]],
+      ...['-format_whitelist', CONTAINERS[contentType].format],
       ...['-i', url],
     ];
   }
