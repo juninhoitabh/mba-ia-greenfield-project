@@ -5,6 +5,8 @@ import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { VerificationToken } from '../auth/entities/verification-token.entity';
 import { CreateUsersAndChannels1775687773260 } from './migrations/1775687773260-CreateUsersAndChannels';
 import { CreateAuthTokens1777579850478 } from './migrations/1777579850478-CreateAuthTokens';
+import { CreateVideos1798648375659 } from './migrations/1798648375659-CreateVideos';
+import { Video } from '../videos/entities/video.entity';
 import { createTestDataSource } from '../test/create-test-data-source';
 
 const MANAGED_TABLES = [
@@ -12,6 +14,13 @@ const MANAGED_TABLES = [
   'channels',
   'refresh_tokens',
   'verification_tokens',
+  'videos',
+];
+
+const MANAGED_TYPES = [
+  'verification_tokens_type_enum',
+  'videos_status_enum',
+  'videos_failure_reason_enum',
 ];
 
 describe('Database migrations (integration)', () => {
@@ -19,41 +28,40 @@ describe('Database migrations (integration)', () => {
 
   beforeAll(async () => {
     dataSource = createTestDataSource(
-      [User, Channel, RefreshToken, VerificationToken],
+      [User, Channel, RefreshToken, VerificationToken, Video],
       {
         synchronize: false,
         migrations: [
           CreateUsersAndChannels1775687773260,
           CreateAuthTokens1777579850478,
+          CreateVideos1798648375659,
         ],
       },
     );
 
     await dataSource.initialize();
 
-    await Promise.all([
-      ...MANAGED_TABLES.map((table) =>
-        dataSource.query(`DROP TABLE IF EXISTS "${table}" CASCADE`),
-      ),
-      dataSource.query(`DROP TABLE IF EXISTS "migrations" CASCADE`),
-    ]);
+    // One at a time: parallel drops of related tables deadlock.
+    for (const table of [...MANAGED_TABLES, 'migrations']) {
+      await dataSource.query(`DROP TABLE IF EXISTS "${table}" CASCADE`);
+    }
     // Dropping a table keeps its enum types, which would break the migrations.
-    await dataSource.query(
-      `DROP TYPE IF EXISTS "verification_tokens_type_enum"`,
-    );
+    for (const type of MANAGED_TYPES) {
+      await dataSource.query(`DROP TYPE IF EXISTS "${type}"`);
+    }
   });
 
   afterAll(async () => {
-    // The second test undoes the last migration, leaving token tables missing.
+    // The tests undo the last migrations, leaving tables missing.
     // Re-apply so the shared DB is fully migrated when subsequent suites run.
     await dataSource.runMigrations();
     await dataSource.destroy();
   });
 
-  it('should apply all migrations and create all four tables', async () => {
+  it('should apply all migrations and create all five tables', async () => {
     const ranMigrations = await dataSource.runMigrations();
 
-    expect(ranMigrations).toHaveLength(2);
+    expect(ranMigrations).toHaveLength(3);
 
     const result = await dataSource.query<{ table_name: string }[]>(
       `SELECT table_name FROM information_schema.tables
@@ -68,10 +76,23 @@ describe('Database migrations (integration)', () => {
       'refresh_tokens',
       'users',
       'verification_tokens',
+      'videos',
     ]);
   });
 
-  it('should revert the last migration and remove token tables', async () => {
+  it('should revert the videos migration with its table and enum types', async () => {
+    await dataSource.undoLastMigration();
+
+    const leftovers = await dataSource.query<{ name: string }[]>(
+      `SELECT table_name AS name FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_name = 'videos'
+       UNION ALL
+       SELECT typname FROM pg_type WHERE typname LIKE 'videos_%'`,
+    );
+    expect(leftovers).toHaveLength(0);
+  });
+
+  it('should revert the auth migration and remove token tables', async () => {
     await dataSource.undoLastMigration();
 
     const result = await dataSource.query<{ table_name: string }[]>(

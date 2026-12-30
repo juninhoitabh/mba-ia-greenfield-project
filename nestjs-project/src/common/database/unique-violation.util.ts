@@ -1,0 +1,16 @@
+import { QueryFailedError } from 'typeorm';
+
+const PG_UNIQUE_VIOLATION = '23505';
+
+export function isUniqueViolationOnColumn(
+  err: unknown,
+  column: string,
+): boolean {
+  if (!(err instanceof QueryFailedError)) return false;
+  const { code, detail } = err as { code?: unknown; detail?: unknown };
+  return (
+    code === PG_UNIQUE_VIOLATION &&
+    typeof detail === 'string' &&
+    detail.includes(column)
+  );
+}
