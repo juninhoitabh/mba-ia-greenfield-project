@@ -3,11 +3,13 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Inject,
   Param,
   Post,
+  Redirect,
 } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import {
@@ -20,10 +22,12 @@ import {
 import { SkipThrottle } from '@nestjs/throttler';
 import type { JwtPayload } from '../auth/auth.types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { Public } from '../auth/decorators/public.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
 import appConfig from '../config/app.config';
 import { CreateVideoDto } from './dto/create-video.dto';
 import { SignUploadPartsDto } from './dto/sign-upload-parts.dto';
+import { VideoDetailsDto } from './dto/video-details.dto';
 import {
   CompletedUploadDto,
   CreatedVideoDto,
@@ -31,6 +35,7 @@ import {
   UploadStateDto,
 } from './dto/video-upload-response.dto';
 import { countParts } from './upload-geometry.util';
+import { VideoDeliveryService } from './video-delivery.service';
 import { VideoUploadsService } from './video-uploads.service';
 import {
   PART_SIZE_BYTES,
@@ -66,12 +71,31 @@ function ApiAuthenticated() {
   );
 }
 
+/** The address is signed for one client and expires, so it is never cached. */
+function RedirectToStorage(description: string) {
+  return applyDecorators(
+    Redirect(undefined, HttpStatus.FOUND),
+    Header('Cache-Control', 'no-store'),
+    ApiResponse({
+      status: 302,
+      description,
+      headers: {
+        Location: {
+          description: 'Presigned address in the object storage',
+          schema: { type: 'string' },
+        },
+      },
+    }),
+  );
+}
+
 @ApiTags('videos')
 @SkipThrottle()
 @Controller('videos')
 export class VideosController {
   constructor(
     private readonly videoUploadsService: VideoUploadsService,
+    private readonly videoDeliveryService: VideoDeliveryService,
     @Inject(appConfig.KEY)
     private readonly appCfg: ConfigType<typeof appConfig>,
   ) {}
@@ -180,6 +204,53 @@ export class VideosController {
       publicId,
     );
     return { public_id, status };
+  }
+
+  @Public()
+  @Get(':publicId')
+  @ApiOperation({
+    summary: 'Get a video',
+    description: 'Returns the details of a video that is ready to be watched.',
+  })
+  @ApiResponse({ status: 200, type: VideoDetailsDto })
+  @ApiErrors({ 404: 'Video not found or not ready' })
+  async getDetails(
+    @Param('publicId') publicId: string,
+  ): Promise<VideoDetailsDto> {
+    const { video, thumbnailUrl } =
+      await this.videoDeliveryService.getDetails(publicId);
+    return {
+      public_id: video.public_id,
+      url: this.urlOf(video.public_id),
+      title: video.title,
+      duration_seconds: video.duration_seconds!,
+      metadata: video.metadata!,
+      content_type: video.content_type,
+      size_bytes: video.size_bytes,
+      thumbnail_url: thumbnailUrl,
+      channel: { name: video.channel.name, nickname: video.channel.nickname },
+      created_at: video.created_at,
+    };
+  }
+
+  @Public()
+  @Get(':publicId/stream')
+  @RedirectToStorage('Address that accepts Range requests, valid for 6 hours')
+  @ApiOperation({ summary: 'Stream a video' })
+  @ApiErrors({ 404: 'Video not found or not ready' })
+  async stream(@Param('publicId') publicId: string): Promise<{ url: string }> {
+    return { url: await this.videoDeliveryService.getStreamUrl(publicId) };
+  }
+
+  @Public()
+  @Get(':publicId/download')
+  @RedirectToStorage('Address of the original file, valid for 1 hour')
+  @ApiOperation({ summary: 'Download a video' })
+  @ApiErrors({ 404: 'Video not found or not ready' })
+  async download(
+    @Param('publicId') publicId: string,
+  ): Promise<{ url: string }> {
+    return { url: await this.videoDeliveryService.getDownloadUrl(publicId) };
   }
 
   private urlOf(publicId: string): string {
