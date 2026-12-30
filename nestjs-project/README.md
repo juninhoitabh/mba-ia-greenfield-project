@@ -23,38 +23,45 @@
 
 ## Description
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+StreamTube API: authentication, channels and videos. Built with [Nest](https://github.com/nestjs/nest), PostgreSQL, BullMQ/Redis, S3-compatible storage (MinIO) and FFmpeg.
 
 ## Project setup
 
-```bash
-$ npm install
-```
-
-## Compile and run the project
+Everything runs in Docker:
 
 ```bash
-# development
-$ npm run start
-
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
+$ cp .env.example .env
+$ docker compose up -d
+$ docker compose exec nestjs-api npm install
+$ docker compose exec nestjs-api npm run migration:run
+$ docker compose exec nestjs-api npm run start:dev
 ```
+
+`docker compose up -d` starts the database, Mailpit, Redis, MinIO (with its buckets) and the `video-worker`, which restarts by itself until the dependencies are installed. After changing the worker code, run `docker compose restart video-worker`.
+
+## Videos
+
+1. `POST /videos` creates a draft and tells the size and number of parts.
+2. `POST /videos/{publicId}/upload/part-urls` returns presigned addresses; send each part with `PUT` straight to the storage.
+3. `POST /videos/{publicId}/upload/complete` assembles the file and enqueues the processing.
+4. `GET /videos/{publicId}/upload` reports the status until `ready` or `error`, and the parts already stored when resuming.
+5. `GET /videos/{publicId}`, `/stream` and `/download` deliver the ready video to anyone.
+
+Accepts MP4 and WebM up to 10 GiB. Requests ready to use in [api.http](api.http); contract in [openapi.json](openapi.json).
 
 ## Run tests
 
+The suites use the real services, isolated from the development data. Run one command at a time:
+
 ```bash
-# unit tests
-$ npm run test
+# unit and integration tests
+$ docker compose exec nestjs-api npm test
 
 # e2e tests
-$ npm run test:e2e
+$ docker compose exec nestjs-api npm run test:e2e
 
 # test coverage
-$ npm run test:cov
+$ docker compose exec nestjs-api npm run test:cov
 ```
 
 ## Deployment

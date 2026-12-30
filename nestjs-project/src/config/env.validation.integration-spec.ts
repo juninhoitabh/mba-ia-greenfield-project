@@ -6,6 +6,8 @@ const requiredEnv = {
   DB_NAME: 'db',
   JWT_SECRET: 'secret',
   JWT_REFRESH_SECRET: 'refresh-secret',
+  S3_ACCESS_KEY: 'access',
+  S3_SECRET_KEY: 's3-secret',
 };
 
 const validate = (env: Record<string, string>) =>
@@ -35,5 +37,35 @@ describe('envValidationSchema — SWAGGER_ENABLED', () => {
     const { value, error } = validate({});
     expect(error).toBeUndefined();
     expect(value.SWAGGER_ENABLED).toBe('false');
+  });
+});
+
+describe('envValidationSchema — storage and queue', () => {
+  it.each(['S3_ACCESS_KEY', 'S3_SECRET_KEY'])(
+    'should require %s and name it in the error',
+    (variable) => {
+      const { error } = envValidationSchema.validate(
+        { ...requiredEnv, [variable]: undefined },
+        { allowUnknown: true, abortEarly: false },
+      );
+      expect(error!.message).toContain(variable);
+    },
+  );
+
+  it('should default to the Compose service names', () => {
+    const { value, error } = validate({});
+    expect(error).toBeUndefined();
+    expect(value).toMatchObject({
+      S3_ENDPOINT: 'http://minio:9000',
+      S3_PUBLIC_ENDPOINT: 'http://localhost:9000',
+      S3_BUCKET: 'streamtube-videos',
+      REDIS_HOST: 'redis',
+      REDIS_PORT: 6379,
+    });
+  });
+
+  it('should reject a storage endpoint that is not an address', () => {
+    const { error } = validate({ S3_ENDPOINT: 'not an address' });
+    expect(error!.message).toContain('S3_ENDPOINT');
   });
 });
