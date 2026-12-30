@@ -54,20 +54,33 @@ function ApiErrors(errors: Record<number, string>) {
   );
 }
 
-/** The guard answers with the framework body, without a domain code. */
-function ApiAuthenticated() {
+/** Errors answered with the framework body, without a domain code. */
+function ApiFrameworkError(
+  status: number,
+  message: string,
+  description: string,
+) {
+  return ApiResponse({
+    status,
+    description,
+    schema: {
+      properties: {
+        message: { type: 'string', example: message },
+        statusCode: { type: 'integer', example: status },
+      },
+    },
+  });
+}
+
+function ApiUploadEndpoint() {
   return applyDecorators(
     ApiBearerAuth('access-token'),
-    ApiResponse({
-      status: 401,
-      description: 'Missing or invalid access token',
-      schema: {
-        properties: {
-          message: { type: 'string', example: 'Unauthorized' },
-          statusCode: { type: 'integer', example: 401 },
-        },
-      },
-    }),
+    ApiFrameworkError(401, 'Unauthorized', 'Missing or invalid access token'),
+    ApiFrameworkError(
+      500,
+      'Internal server error',
+      'Storage or queue unavailable. The call can be repeated',
+    ),
   );
 }
 
@@ -101,7 +114,7 @@ export class VideosController {
   ) {}
 
   @Post()
-  @ApiAuthenticated()
+  @ApiUploadEndpoint()
   @ApiOperation({
     summary: 'Start a video upload',
     description:
@@ -126,7 +139,7 @@ export class VideosController {
   }
 
   @Get(':publicId/upload')
-  @ApiAuthenticated()
+  @ApiUploadEndpoint()
   @ApiOperation({
     summary: 'Get the state of an upload',
     description:
@@ -155,7 +168,7 @@ export class VideosController {
 
   @Post(':publicId/upload/part-urls')
   @HttpCode(HttpStatus.OK)
-  @ApiAuthenticated()
+  @ApiUploadEndpoint()
   @ApiOperation({
     summary: 'Sign upload parts',
     description:
@@ -183,7 +196,7 @@ export class VideosController {
 
   @Post(':publicId/upload/complete')
   @HttpCode(HttpStatus.ACCEPTED)
-  @ApiAuthenticated()
+  @ApiUploadEndpoint()
   @ApiOperation({
     summary: 'Complete an upload',
     description:
