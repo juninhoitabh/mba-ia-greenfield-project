@@ -3,7 +3,7 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-30T13:02:29-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-30T13:22:13-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-30T13:23:44-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-30T13:02:29-03:00"
   docs/phases/phase-02-auth/context.md: "2026-12-30T13:02:29-03:00"
   docs/phases/phase-02-auth/phase-02-auth.md: "2026-12-30T13:02:29-03:00"
@@ -44,15 +44,15 @@ sources_mtime:
 
 | Ref | Source | Scope | Topic | Status | Decision | Libraries |
 |-----|--------|-------|-------|--------|----------|-----------|
-| phase-03-videos/TD-01 | technical-decisions-phase-03-videos.md | Backend | Processing Queue Technology | pending | — | — |
-| phase-03-videos/TD-02 | technical-decisions-phase-03-videos.md | Cross-layer | 10GB Upload Protocol | pending | — | — |
-| phase-03-videos/TD-03 | technical-decisions-phase-03-videos.md | Backend | Object Storage Client Library | pending | — | — |
-| phase-03-videos/TD-04 | technical-decisions-phase-03-videos.md | Backend | Bucket Layout and Storage Addressing | pending | — | — |
-| phase-03-videos/TD-05 | technical-decisions-phase-03-videos.md | Backend | Worker Topology | pending | — | — |
-| phase-03-videos/TD-06 | technical-decisions-phase-03-videos.md | Backend | Metadata and Thumbnail Extraction | pending | — | — |
-| phase-03-videos/TD-07 | technical-decisions-phase-03-videos.md | Cross-layer | Unique Video URL | pending | — | — |
-| phase-03-videos/TD-08 | technical-decisions-phase-03-videos.md | Cross-layer | Streaming and Download Delivery | pending | — | — |
-| phase-03-videos/TD-09 | technical-decisions-phase-03-videos.md | Backend | Status Lifecycle and Failure Policy | pending | — | — |
+| phase-03-videos/TD-01 | technical-decisions-phase-03-videos.md | Backend | Processing Queue Technology | decided | A (BullMQ + Redis) | @nestjs/bullmq@^11.0.5, bullmq@^5.81.6 |
+| phase-03-videos/TD-02 | technical-decisions-phase-03-videos.md | Cross-layer | 10GB Upload Protocol | decided | A (Presigned S3 multipart upload) | — |
+| phase-03-videos/TD-03 | technical-decisions-phase-03-videos.md | Backend | Object Storage Client Library | decided | A (AWS SDK v3) | @aws-sdk/client-s3@^3.1199.0, @aws-sdk/s3-request-presigner@^3.1199.0 |
+| phase-03-videos/TD-04 | technical-decisions-phase-03-videos.md | Backend | Bucket Layout and Storage Addressing | decided | A (One private bucket, internal + public endpoints) | — |
+| phase-03-videos/TD-05 | technical-decisions-phase-03-videos.md | Backend | Worker Topology | decided | A (Separate container, same codebase) | — |
+| phase-03-videos/TD-06 | technical-decisions-phase-03-videos.md | Backend | Metadata and Thumbnail Extraction | decided | A (System FFmpeg via `child_process`, over HTTP) | — |
+| phase-03-videos/TD-07 | technical-decisions-phase-03-videos.md | Cross-layer | Unique Video URL | decided | A (Random 11-character public ID) | — |
+| phase-03-videos/TD-08 | technical-decisions-phase-03-videos.md | Cross-layer | Streaming and Download Delivery | decided | A (Redirect to presigned storage URL) | — |
+| phase-03-videos/TD-09 | technical-decisions-phase-03-videos.md | Backend | Status Lifecycle and Failure Policy | decided | B (State in PostgreSQL with periodic reconciliation) | — |
 
 _Source files:_
 
@@ -74,7 +74,75 @@ _Source files:_
 
 ## Decisions Detail
 
-_No decided TDs yet._
+### phase-03-videos/TD-01
+
+**Recommendation:** BullMQ + Redis — it delivers retry, backoff, deduplication and crash recovery without custom code, has the only first-party NestJS integration, and matches the separate queue container of the target architecture. What is lost against pg-boss is transactional enqueueing, a real cost that TD-09 has to cover.
+
+**Libraries:** `@nestjs/bullmq@^11.0.5`, `bullmq@^5.81.6`
+
+### phase-03-videos/TD-02
+
+**Recommendation:** presigned multipart — the only option that supports 10GB, resumes per part and keeps the API out of the data path. The cost is a client-side loop, and the server compensates by exposing which parts are already stored.
+
+Contract parameters:
+
+- **Geometry:** 64 MiB per part (a 10 GiB file is 160 parts, under both the 10,000-part limit and one 1,000-item `ListParts` page), maximum size 10 GiB. The declared size is stored with the draft, so the server knows the exact size of every part, including the last one, and signs only part numbers that exist.
+- **Accepted types:** MP4 and WebM, the containers browsers play without transcoding. The declared type is only a claim; the worker checks the real container (TD-06).
+- **Ownership:** inspecting, signing and completing an upload require the authenticated user to own the channel of the video. The storage key and upload ID always come from the database, never from the request. Knowing the public ID grants nothing: for anyone else the upload does not exist (404).
+- **Two different expirations:** a part URL is valid for 1 hour and can be requested again at any time, in batches; the upload session lasts until storage discards the unfinished multipart upload. In MinIO an upload becomes eligible after 24 hours and is removed by a periodic sweep, so the API promises no exact deadline; S3 needs a lifecycle rule. After that the client starts a new upload. The same cleanup covers a multipart upload opened just before a failure to save the draft.
+- **Rate limit:** signing is batched, so the 160 parts of the largest file do not need 160 API calls. The authentication limits stay as decided in `phase-02-auth/TD-08`, which leaves the other endpoints unlimited. Accepted risk: the 10 GiB limit is per video, and nothing limits how many uploads one channel keeps open. A quota is a product rule that no phase defines yet.
+
+**Libraries:** —
+
+### phase-03-videos/TD-03
+
+**Recommendation:** AWS SDK v3 — it is the reference client for the production target and covers per-part presigning with typed commands, the operation at the center of TD-02.
+
+**Libraries:** `@aws-sdk/client-s3@^3.1199.0`, `@aws-sdk/s3-request-presigner@^3.1199.0`
+
+### phase-03-videos/TD-04
+
+**Recommendation:** One private bucket, internal + public endpoints — private by default leaves the visibility rules of Phase 04 open, and the second endpoint is the minimum needed for a URL signed inside Docker to work outside it. A CDN or public thumbnails can be revisited with the listing pages. The browser uploads from another origin, so storage must answer CORS preflights for `PUT` and `GET`.
+
+**Libraries:** —
+
+### phase-03-videos/TD-05
+
+**Recommendation:** Separate container, same codebase — provides the isolation the requirement asks for at the cost of one entrypoint, without duplicating the domain.
+
+**Libraries:** —
+
+### phase-03-videos/TD-06
+
+**Recommendation:** System FFmpeg via `child_process`, over HTTP — cost per job stops depending on file size and no unmaintained dependency is added.
+
+Safety requirement: a playlist renamed to `.mp4` makes FFmpeg fetch the URLs written in it, including internal ones **(verified)**. Every invocation must restrict formats and protocols (`-format_whitelist`, `-protocol_whitelist`), which blocks the attack **(verified)**, and must have a time limit and an output size limit. The input URL is built by the worker from the stored key, never taken from the job or the user, and the worker container has CPU and memory limits. A process that ends successfully without producing an image counts as a failure: seeking past the end does exactly that **(verified)**. The thumbnail comes from 10% of the duration, to avoid black opening frames, limited to 1280px wide.
+
+**Libraries:** —
+
+### phase-03-videos/TD-07
+
+**Recommendation:** Random 11-character public ID — the only option that is short, not enumerable and guaranteed by a constraint. It is also the only identifier used in the API contract.
+
+**Libraries:** —
+
+### phase-03-videos/TD-08
+
+**Recommendation:** Redirect to presigned storage URL — follows the diagram and keeps the API out of the data path in both directions. HLS can be added later without changing the stable URL.
+
+Access policy for this phase: videos in `ready` state can be watched and downloaded without login by whoever has the URL, consistent with the project rule that anonymous users can watch freely. Phase 04 adds the publication step and visibility rules at this same point. Any other state answers 404. Validity: 6 hours for streaming, 1 hour for download. The original file is delivered as uploaded, without transcoding, so playback also depends on the browser supporting its codec; the codecs are stored with the metadata. Redirects are not cacheable, since they carry a signature.
+
+**Libraries:** —
+
+### phase-03-videos/TD-09
+
+**Recommendation:** State in PostgreSQL with periodic reconciliation — it is the smallest option that covers the three windows without depending on the client. The outbox becomes worthwhile when other events need guaranteed publication.
+
+Completion is confirmed by the object, not by the upload ID: after assembly, storage answers `NoSuchUpload` both for a finished and for a discarded upload **(verified)**. Each video owns exactly one key and one upload, so an object with the declared size under that key means the upload finished; when storage confirms that both the object and the upload are gone, the session expired and the API says so. Any other storage error (timeout, 5xx, access denied) is transient: the request stays recorded and is tried again.
+
+Failure policy: 3 attempts with exponential backoff starting at 5 seconds. A file without a video stream or duration fails immediately, since repeating cannot fix it. After the last attempt, or when the queue gives up on a job whose worker died, the video goes to `error` with a reason code. `error` is final: the user starts a new upload. Processing is repeatable, because it always writes the same thumbnail key and the same columns; `ready`, metadata and thumbnail key are saved in one update, after the thumbnail is stored. Failed jobs stay in the queue, so that reconciliation can tell a failed job from one that was never enqueued. A job only succeeds after `ready` is committed: if the database is unavailable at that moment, the job fails and is retried.
+
+**Libraries:** —
 
 ## Inherited Decisions Detail
 

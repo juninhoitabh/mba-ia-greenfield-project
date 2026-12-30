@@ -1,7 +1,7 @@
 ---
 scope_type: phase
 related_phases: [3]
-status: pending
+status: decided
 date: 2026-12-30
 scope_description: "Backend for large video upload and processing: job queue, 10GB upload protocol, S3-compatible storage usage, worker topology, FFmpeg extraction, unique URL, streaming/download delivery, status lifecycle and failure policy."
 ---
@@ -46,7 +46,9 @@ _Evidence:_ statements marked **(verified)** were executed on 2026-12-30 against
 
 **Recommendation:** **Option A (BullMQ + Redis)** — it delivers retry, backoff, deduplication and crash recovery without custom code, has the only first-party NestJS integration, and matches the separate queue container of the target architecture. What is lost against pg-boss is transactional enqueueing, a real cost that TD-09 has to cover.
 
-**Decision:** _[pending]_
+**Decision:** A (BullMQ + Redis)
+
+**Libraries:** `@nestjs/bullmq@^11.0.5`, `bullmq@^5.81.6`
 
 ---
 
@@ -90,7 +92,9 @@ Contract parameters:
 - **Two different expirations:** a part URL is valid for 1 hour and can be requested again at any time, in batches; the upload session lasts until storage discards the unfinished multipart upload. In MinIO an upload becomes eligible after 24 hours and is removed by a periodic sweep, so the API promises no exact deadline; S3 needs a lifecycle rule. After that the client starts a new upload. The same cleanup covers a multipart upload opened just before a failure to save the draft.
 - **Rate limit:** signing is batched, so the 160 parts of the largest file do not need 160 API calls. The authentication limits stay as decided in `phase-02-auth/TD-08`, which leaves the other endpoints unlimited. Accepted risk: the 10 GiB limit is per video, and nothing limits how many uploads one channel keeps open. A quota is a product rule that no phase defines yet.
 
-**Decision:** _[pending]_
+**Decision:** A (Presigned S3 multipart upload)
+
+**Libraries:** —
 
 ---
 
@@ -116,7 +120,9 @@ Contract parameters:
 
 **Recommendation:** **Option A (AWS SDK v3)** — it is the reference client for the production target and covers per-part presigning with typed commands, the operation at the center of TD-02.
 
-**Decision:** _[pending]_
+**Decision:** A (AWS SDK v3)
+
+**Libraries:** `@aws-sdk/client-s3@^3.1199.0`, `@aws-sdk/s3-request-presigner@^3.1199.0`
 
 ---
 
@@ -147,7 +153,9 @@ Contract parameters:
 
 **Recommendation:** **Option A** — private by default leaves the visibility rules of Phase 04 open, and the second endpoint is the minimum needed for a URL signed inside Docker to work outside it. A CDN or public thumbnails can be revisited with the listing pages. The browser uploads from another origin, so storage must answer CORS preflights for `PUT` and `GET`.
 
-**Decision:** _[pending]_
+**Decision:** A (One private bucket, internal + public endpoints)
+
+**Libraries:** —
 
 ---
 
@@ -178,7 +186,9 @@ Contract parameters:
 
 **Recommendation:** **Option A** — provides the isolation the requirement asks for at the cost of one entrypoint, without duplicating the domain.
 
-**Decision:** _[pending]_
+**Decision:** A (Separate container, same codebase)
+
+**Libraries:** —
 
 ---
 
@@ -211,7 +221,9 @@ Contract parameters:
 
 Safety requirement: a playlist renamed to `.mp4` makes FFmpeg fetch the URLs written in it, including internal ones **(verified)**. Every invocation must restrict formats and protocols (`-format_whitelist`, `-protocol_whitelist`), which blocks the attack **(verified)**, and must have a time limit and an output size limit. The input URL is built by the worker from the stored key, never taken from the job or the user, and the worker container has CPU and memory limits. A process that ends successfully without producing an image counts as a failure: seeking past the end does exactly that **(verified)**. The thumbnail comes from 10% of the duration, to avoid black opening frames, limited to 1280px wide.
 
-**Decision:** _[pending]_
+**Decision:** A (System FFmpeg via `child_process`, over HTTP)
+
+**Libraries:** —
 
 ---
 
@@ -242,7 +254,9 @@ Safety requirement: a playlist renamed to `.mp4` makes FFmpeg fetch the URLs wri
 
 **Recommendation:** **Option A** — the only option that is short, not enumerable and guaranteed by a constraint. It is also the only identifier used in the API contract.
 
-**Decision:** _[pending]_
+**Decision:** A (Random 11-character public ID)
+
+**Libraries:** —
 
 ---
 
@@ -275,7 +289,9 @@ Safety requirement: a playlist renamed to `.mp4` makes FFmpeg fetch the URLs wri
 
 Access policy for this phase: videos in `ready` state can be watched and downloaded without login by whoever has the URL, consistent with the project rule that anonymous users can watch freely. Phase 04 adds the publication step and visibility rules at this same point. Any other state answers 404. Validity: 6 hours for streaming, 1 hour for download. The original file is delivered as uploaded, without transcoding, so playback also depends on the browser supporting its codec; the codecs are stored with the metadata. Redirects are not cacheable, since they carry a signature.
 
-**Decision:** _[pending]_
+**Decision:** A (Redirect to presigned storage URL)
+
+**Libraries:** —
 
 ---
 
@@ -315,7 +331,9 @@ Completion is confirmed by the object, not by the upload ID: after assembly, sto
 
 Failure policy: 3 attempts with exponential backoff starting at 5 seconds. A file without a video stream or duration fails immediately, since repeating cannot fix it. After the last attempt, or when the queue gives up on a job whose worker died, the video goes to `error` with a reason code. `error` is final: the user starts a new upload. Processing is repeatable, because it always writes the same thumbnail key and the same columns; `ready`, metadata and thumbnail key are saved in one update, after the thumbnail is stored. Failed jobs stay in the queue, so that reconciliation can tell a failed job from one that was never enqueued. A job only succeeds after `ready` is committed: if the database is unavailable at that moment, the job fails and is retried.
 
-**Decision:** _[pending]_
+**Decision:** B (State in PostgreSQL with periodic reconciliation)
+
+**Libraries:** —
 
 ---
 
@@ -323,12 +341,12 @@ Failure policy: 3 attempts with exponential backoff starting at 5 seconds. A fil
 
 | ID | Scope | Decision | Recommendation | Choice |
 |----|-------|----------|---------------|--------|
-| TD-01 | Backend | Processing Queue Technology | BullMQ + Redis | _[pending]_ |
-| TD-02 | Cross-layer | 10GB Upload Protocol | Presigned S3 multipart upload | _[pending]_ |
-| TD-03 | Backend | Object Storage Client Library | AWS SDK v3 | _[pending]_ |
-| TD-04 | Backend | Bucket Layout and Storage Addressing | One private bucket, internal + public endpoints | _[pending]_ |
-| TD-05 | Backend | Worker Topology | Separate container, same codebase | _[pending]_ |
-| TD-06 | Backend | Metadata and Thumbnail Extraction | System FFmpeg over HTTP range | _[pending]_ |
-| TD-07 | Cross-layer | Unique Video URL | Random 11-character public ID | _[pending]_ |
-| TD-08 | Cross-layer | Streaming and Download Delivery | Redirect to presigned storage URL | _[pending]_ |
-| TD-09 | Backend | Status Lifecycle and Failure Policy | State in PostgreSQL with periodic reconciliation | _[pending]_ |
+| TD-01 | Backend | Processing Queue Technology | BullMQ + Redis | A (BullMQ + Redis) |
+| TD-02 | Cross-layer | 10GB Upload Protocol | Presigned S3 multipart upload | A (Presigned S3 multipart upload) |
+| TD-03 | Backend | Object Storage Client Library | AWS SDK v3 | A (AWS SDK v3) |
+| TD-04 | Backend | Bucket Layout and Storage Addressing | One private bucket, internal + public endpoints | A (One private bucket, internal + public endpoints) |
+| TD-05 | Backend | Worker Topology | Separate container, same codebase | A (Separate container, same codebase) |
+| TD-06 | Backend | Metadata and Thumbnail Extraction | System FFmpeg over HTTP range | A (System FFmpeg via `child_process`, over HTTP) |
+| TD-07 | Cross-layer | Unique Video URL | Random 11-character public ID | A (Random 11-character public ID) |
+| TD-08 | Cross-layer | Streaming and Download Delivery | Redirect to presigned storage URL | A (Redirect to presigned storage URL) |
+| TD-09 | Backend | Status Lifecycle and Failure Policy | State in PostgreSQL with periodic reconciliation | B (State in PostgreSQL with periodic reconciliation) |
