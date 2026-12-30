@@ -25,6 +25,9 @@ export function failureReasonOf(
 
 @Injectable()
 export class VideoProcessingQueue {
+  /** Not yet answered by Redis; repeated calls wait for the same one. */
+  private readonly pending = new Map<string, Promise<unknown>>();
+
   constructor(
     @InjectQueue(VIDEO_PROCESSING_QUEUE)
     private readonly queue: Queue<ProcessVideoData>,
@@ -32,16 +35,7 @@ export class VideoProcessingQueue {
 
   /** The job ID is the video ID, so enqueueing again never duplicates the work. */
   async enqueue(videoId: string): Promise<void> {
-    const added = this.queue.add(
-      PROCESS_VIDEO_JOB,
-      { videoId },
-      {
-        jobId: videoId,
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 5000 },
-        removeOnComplete: true,
-      },
-    );
+    const added = this.pending.get(videoId) ?? this.add(videoId);
 
     // BullMQ waits indefinitely for Redis; an HTTP request cannot.
     let timer: NodeJS.Timeout | undefined;
@@ -64,5 +58,22 @@ export class VideoProcessingQueue {
     return (await job.isFailed())
       ? { state: 'failed', reason: failureReasonOf(job) }
       : { state: 'pending' };
+  }
+
+  private add(videoId: string): Promise<unknown> {
+    const added = this.queue
+      .add(
+        PROCESS_VIDEO_JOB,
+        { videoId },
+        {
+          jobId: videoId,
+          attempts: 3,
+          backoff: { type: 'exponential', delay: 5000 },
+          removeOnComplete: true,
+        },
+      )
+      .finally(() => this.pending.delete(videoId));
+    this.pending.set(videoId, added);
+    return added;
   }
 }

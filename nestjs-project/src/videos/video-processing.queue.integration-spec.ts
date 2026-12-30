@@ -91,13 +91,20 @@ describe('VideoProcessingQueue (integration)', () => {
       prefix,
     });
     unreachable.on('error', () => undefined);
+    const add = jest.spyOn(unreachable, 'add');
+    const producer = new VideoProcessingQueue(unreachable);
+    const videoId = randomUUID();
     const startedAt = Date.now();
 
-    await expect(
-      new VideoProcessingQueue(unreachable).enqueue(randomUUID()),
-    ).rejects.toThrow('Processing queue is unavailable');
+    const calls = [producer.enqueue(videoId), producer.enqueue(videoId)];
+    for (const call of await Promise.allSettled(calls)) {
+      expect(call).toMatchObject({
+        reason: new Error('Processing queue is unavailable'),
+      });
+    }
 
     expect(Date.now() - startedAt).toBeLessThan(5000);
+    expect(add).toHaveBeenCalledTimes(1);
     // BullMQ cannot close a client that never connected; it ends by giving up.
     retrying = false;
   }, 10_000);

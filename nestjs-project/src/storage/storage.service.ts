@@ -216,6 +216,14 @@ export class StorageService implements OnModuleDestroy {
         secretAccessKey: config.secretKey,
       },
       forcePathStyle: true,
+      // Without limits, a silent storage would hold requests and jobs forever.
+      requestHandler: {
+        connectionTimeout: 3000,
+        requestTimeout: 20_000,
+        throwOnRequestTimeout: true,
+        // The request limit ends with the headers; this one covers the body.
+        socketTimeout: 20_000,
+      },
       // Otherwise presigned uploads carry the checksum of an empty body.
       requestChecksumCalculation: 'WHEN_REQUIRED',
     });
